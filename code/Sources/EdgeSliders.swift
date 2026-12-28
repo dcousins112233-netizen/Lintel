@@ -159,6 +159,7 @@ struct EdgeSliderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var solid: Bool { systemReduceTransparency || LaunchOptions.reduceTransparency }
     private var still: Bool { systemReduceMotion || LaunchOptions.reduceMotion }
@@ -193,9 +194,11 @@ struct EdgeSliderView: View {
                 .lineLimit(1).fixedSize()
                 .frame(height: Self.trackTop - 6, alignment: .bottom)
                 .padding(.bottom, 6)
+                .halo(halo)
             track.frame(height: Self.trackHeight)
             icon.frame(maxHeight: .infinity)
                 .padding(.bottom, 4)
+                .halo(halo)
         }
         .foregroundStyle(ink)
         .frame(width: EdgeSlider.size.width, height: EdgeSlider.size.height)
@@ -217,7 +220,29 @@ struct EdgeSliderView: View {
                 Rectangle().fill(ink).frame(height: Self.trackHeight * shown)
             }
             .clipShape(.capsule)
-            .frame(width: model.isDragging ? 18 : 12)
+            .frame(width: 8)
+            .halo(halo)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .top) { knob }
+    }
+
+    /// Solid at rest. While dragged it swells into a clear lens, like the system's own sliders.
+    private var knob: some View {
+        let lens = model.isDragging && !solid
+        let size = lens ? CGSize(width: 40, height: 26) : CGSize(width: 28, height: 18)
+        let centre = min(max(Self.trackHeight * (1 - shown), 9), Self.trackHeight - 9)
+        return ZStack {
+            if !solid { Color.clear.glassEffect(.clear.interactive(), in: .capsule) }
+            Capsule().fill(.white).opacity(lens ? 0.35 : 1)
+            Capsule().strokeBorder(.white.opacity(lens ? 0.8 : 0), lineWidth: 1)
+        }
+        .frame(width: size.width, height: size.height)
+        .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+        .offset(y: centre - size.height / 2)
+    }
+
+    private var halo: Color {
+        solid ? .clear : tint.opacity(Legibility.halo(opacity: settings.opacity, highContrast: contrast == .increased))
     }
 
     @ViewBuilder private var icon: some View {
@@ -237,10 +262,10 @@ struct EdgeSliderView: View {
         if solid {
             shape.fill(colorScheme == .dark ? Color(white: 0.11) : Color(white: 0.96))
         } else {
-            // Text sits right on the glass here, so the whole slider gets the readable tint.
+            // Text sits right on the glass here, so the whole slider gets the backing.
             ZStack {
-                Color.clear.glassEffect(.clear, in: shape)
-                shape.fill(tint.opacity(max(Legibility.tint(opacity: settings.opacity), Legibility.minimumCoverage)))
+                Color.clear.glassEffect(.clear.interactive(), in: shape)
+                shape.fill(tint.opacity(Legibility.coverage(opacity: settings.opacity, highContrast: contrast == .increased)))
             }
         }
     }

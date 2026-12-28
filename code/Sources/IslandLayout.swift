@@ -54,6 +54,20 @@ struct IslandLayout: Equatable {
                       width: size.width, height: size.height)
     }
 
+    /// How far inside the closed island's edge the pointer must be, in points. The edge setting
+    /// has a little slack; the deepest leaves a strip along the top that's still easy to hit.
+    static func openInset(height: CGFloat, depth: Double) -> CGFloat {
+        -4 + min(max(depth, 0), 1) * (height - 2)
+    }
+
+    /// Where the pointer opens the closed island. The top is never inset, so pushing the
+    /// pointer against the top of the screen always works.
+    func openZone(wing: CGFloat = 0, depth: Double) -> NSRect {
+        let island = islandFrame(open: false, wing: wing), inset = Self.openInset(height: island.height, depth: depth)
+        return NSRect(x: island.minX + inset, y: island.minY + inset,
+                      width: island.width - 2 * inset, height: island.height - inset + 4)
+    }
+
     /// The window is exactly the island when closed, so it never blocks nearby clicks.
     func windowFrame(open: Bool, wing: CGFloat = 0) -> NSRect {
         let island = islandFrame(open: open, wing: wing)

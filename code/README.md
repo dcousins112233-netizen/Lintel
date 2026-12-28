@@ -8,6 +8,7 @@ A Mac app that turns the notch into a small control center. Move your cursor to 
 - **Timer, clipboard history, Spotify controls, CPU and RAM**
 - **Volume and brightness sliders** at the screen edges
 - **Red close button** that really quits apps (can be turned off in Settings)
+- **Adjustable glass and activation distance:** choose how clear Lintel looks and how far into the notch your cursor goes before it opens
 
 ## Install
 
@@ -26,6 +27,7 @@ Only do this if you trust the person who sent you here.
 - **The red close button quits apps by default.** Change it in Settings > Red close button.
 - Clipboard history is kept in memory only. It clears after an hour, when the Mac locks, or when Lintel quits.
 - Calendar, Spotify and clipboard history are off until you turn them on, and macOS asks first where permission is needed.
+- Tips are optional. Settings shows an address you can copy, and Lintel never handles money itself.
 - Nothing is collected or sent anywhere. Lintel only goes online to load Spotify album art.
 - Tidying event names uses Apple Intelligence on your Mac. Without it, your words are used as typed.
 - Brightness and the red button rely on undocumented parts of macOS, so an update could stop them working.

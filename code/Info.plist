@@ -2,23 +2,41 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>Lintel</string>
-	<key>CFBundleDisplayName</key><string>Lintel</string>
-	<key>CFBundleIdentifier</key><string>local.lintel.island</string>
-	<key>CFBundleExecutable</key><string>Lintel</string>
-	<key>CFBundleIconFile</key><string>Lintel</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.1</string>
-	<key>CFBundleVersion</key><string>2</string>
-	<key>LSMinimumSystemVersion</key><string>26.0</string>
-	<key>LSUIElement</key><true/>
-	<key>NSCalendarsFullAccessUsageDescription</key><string>Lintel shows your next events and adds the ones you type and confirm. It never changes existing events.</string>
-	<key>NSAppleEventsUsageDescription</key><string>Lintel shows what's playing in Spotify and controls playback.</string>
-	<key>NSDesktopFolderUsageDescription</key><string>Lintel reads the files you drop on it so it can hold or convert them.</string>
-	<key>NSDocumentsFolderUsageDescription</key><string>Lintel reads the files you drop on it so it can hold or convert them.</string>
-	<key>NSDownloadsFolderUsageDescription</key><string>Lintel reads the files you drop on it so it can hold or convert them.</string>
-	<key>NSRemovableVolumesUsageDescription</key><string>Lintel reads the files you drop on it so it can hold or convert them.</string>
-	<key>NSNetworkVolumesUsageDescription</key><string>Lintel reads the files you drop on it so it can hold or convert them.</string>
-	<key>NSHighResolutionCapable</key><true/>
+	<key>CFBundleDisplayName</key>
+	<string>Lintel</string>
+	<key>CFBundleExecutable</key>
+	<string>Lintel</string>
+	<key>CFBundleIconFile</key>
+	<string>Lintel</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.lintel.island</string>
+	<key>CFBundleName</key>
+	<string>Lintel</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.2</string>
+	<key>CFBundleVersion</key>
+	<string>3</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Lintel shows what's playing in Spotify and controls playback.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Lintel shows your next events and adds the ones you type and confirm. It never changes existing events.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
 </dict>
 </plist>

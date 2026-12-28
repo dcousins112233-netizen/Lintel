@@ -15,6 +15,7 @@ struct IslandView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var solid: Bool { systemReduceTransparency || LaunchOptions.reduceTransparency }
     private var still: Bool { systemReduceMotion || LaunchOptions.reduceMotion }
@@ -44,8 +45,11 @@ struct IslandView: View {
     }
 
     private var tintColor: Color { colorScheme == .dark ? .black : .white }
-    private var plate: Color { tintColor.opacity(Legibility.plate(opacity: settings.opacity)) }
+    private var plate: Color { tintColor.opacity(Legibility.plate(opacity: settings.opacity, highContrast: contrast == .increased)) }
     private var ink: Color { colorScheme == .dark ? .white : .black }
+    private var halo: Color {
+        solid ? .clear : tintColor.opacity(Legibility.halo(opacity: settings.opacity, highContrast: contrast == .increased))
+    }
 
     @ViewBuilder private var page: some View {
         switch model.page {
@@ -73,6 +77,7 @@ struct IslandView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .halo(halo)
         .animation(still ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: model.page)
         .animation(still ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: model.dropZone != nil)
             .background {
@@ -85,6 +90,7 @@ struct IslandView: View {
             .frame(width: layout.expanded.width, height: layout.expanded.height)
             .overlay(alignment: .top) {
                 MenuStrip(model: model, ink: ink, plate: solid ? .clear : plate, still: still, openSettings: openSettings)
+                    .halo(halo)
                     .frame(height: layout.contentInset)
                     // The content's 10-point padding starts below this strip; share the gap when floating.
                     .offset(y: layout.isNotch ? 2 : 6)

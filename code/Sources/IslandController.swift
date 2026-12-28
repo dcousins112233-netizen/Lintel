@@ -28,6 +28,7 @@ private final class IslandPanel: NSPanel {
 
 private final class IslandHostingView: NSHostingView<IslandView> {
     var onEnter: () -> Void = {}
+    var onMove: () -> Void = {}
     private var hoverArea: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -35,7 +36,7 @@ private final class IslandHostingView: NSHostingView<IslandView> {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area)
         hoverArea = area
     }
@@ -43,6 +44,11 @@ private final class IslandHostingView: NSHostingView<IslandView> {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         onEnter()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMove()
     }
 }
 
@@ -95,6 +101,7 @@ private final class DropView: NSView {
 @MainActor
 final class IslandController {
     private let layout: IslandLayout
+    private let settings: AppSettings
     private let model = IslandModel()
     private let player: SpotifyPlayer
     private let stats: SystemStats
@@ -115,6 +122,7 @@ final class IslandController {
 
     init(layout: IslandLayout, settings: AppSettings, player: SpotifyPlayer, converter: Converter, stats: SystemStats, shelf: FileShelf, extras: Extras, openSettings: @escaping () -> Void) {
         self.layout = layout
+        self.settings = settings
         self.player = player
         self.stats = stats
         self.shelf = shelf
@@ -142,6 +150,11 @@ final class IslandController {
         host.sizingOptions = []
         host.safeAreaRegions = []
         host.onEnter = { [weak self] in self?.pointerEntered() }
+        // The pointer may enter at the edge and only then go deep enough.
+        host.onMove = { [weak self] in
+            guard let self, !self.isOpen else { return }
+            self.pointerEntered()
+        }
         let drop = DropView(frame: NSRect(origin: .zero, size: panel.frame.size))
         host.frame = drop.bounds
         host.autoresizingMask = [.width, .height]
@@ -226,7 +239,9 @@ final class IslandController {
 
     private func pointerIsInside(open: Bool) -> Bool {
         // The slack also covers the very top pixel row, which NSRect excludes.
-        layout.islandFrame(open: open, wing: wing).insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+        let area = open ? layout.islandFrame(open: true).insetBy(dx: -4, dy: -4)
+            : layout.openZone(wing: wing, depth: settings.openDepth)
+        return area.contains(NSEvent.mouseLocation)
     }
 
     private func open() {
