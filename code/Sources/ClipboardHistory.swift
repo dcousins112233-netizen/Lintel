@@ -7,6 +7,7 @@ struct Clip: Identifiable, Equatable {
     let preview: Preview
     /// Exactly what was copied, so formatting survives being copied again.
     let contents: [[NSPasteboard.PasteboardType: Data]]
+    var copiedAt = Date()
 
     var label: String {
         switch preview {
@@ -18,7 +19,7 @@ struct Clip: Identifiable, Equatable {
 }
 
 /// The last things copied. Kept in memory only: never saved to disk or sent anywhere, and gone
-/// when Lintel quits. Anything a password manager marks as private is skipped unread.
+/// after an hour, when the Mac locks, or when Lintel quits. Anything a password manager marks as private is skipped unread.
 @MainActor
 final class ClipboardHistory: ObservableObject {
     enum State: Equatable { case off, on, needsPermission }
@@ -28,6 +29,7 @@ final class ClipboardHistory: ObservableObject {
     @Published private(set) var justCopied: UUID?
 
     static let limit = 20
+    static let lifetime: TimeInterval = 3600
     private static let maximumBytes = 12_000_000
     private static let kept: [NSPasteboard.PasteboardType] = [.string, .rtf, .html, .png, .tiff, .fileURL]
     private nonisolated static let privateMarkers: Set<String> = [
@@ -40,10 +42,20 @@ final class ClipboardHistory: ObservableObject {
     private var seen = 0
     private var timer: Timer?
 
-    init(board: NSPasteboard = .general, store: UserDefaults = .standard) {
+    init(board: NSPasteboard = .general, store: UserDefaults = .standard, lockMessage: String = "com.apple.screenIsLocked") {
         self.board = board
         self.store = store
+        clearWhenLocked(lockMessage)
         if store.bool(forKey: "clipboardHistory") { watch() }
+    }
+
+    /// Forgets everything when the screen locks or someone switches to another account.
+    private func clearWhenLocked(_ message: String) {
+        let forget: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.clear() } }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(message), object: nil, queue: .main, using: forget)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: forget)
     }
 
     /// The first read may make macOS ask for permission, so it only happens after this click.
@@ -63,7 +75,7 @@ final class ClipboardHistory: ObservableObject {
         timer?.invalidate()
         timer = nil
         guard store.bool(forKey: "clipboardHistory") else { return }
-        guard isAllowed else { state = .needsPermission; return }
+        guard isAllowed else { clear(); state = .needsPermission; return }
         state = .on
         seen = board.changeCount
         let timer = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
@@ -76,7 +88,13 @@ final class ClipboardHistory: ObservableObject {
 
     private var isAllowed: Bool { board.accessBehavior == .alwaysAllow || board.accessBehavior == .default }
 
+    func forgetOld(now: Date = Date()) {
+        guard clips.contains(where: { now.timeIntervalSince($0.copiedAt) >= Self.lifetime }) else { return }
+        clips.removeAll { now.timeIntervalSince($0.copiedAt) >= Self.lifetime }
+    }
+
     func check() {
+        forgetOld()
         guard state == .on, board.changeCount != seen else { return }
         seen = board.changeCount
         guard isAllowed else { watch(); return }
@@ -136,10 +154,12 @@ final class ClipboardHistory: ObservableObject {
         })
         seen = board.changeCount
         clips.removeAll { $0.id == clip.id }
+        var clip = clip
+        clip.copiedAt = Date()
         clips.insert(clip, at: 0)
         justCopied = clip.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            if self?.justCopied == clip.id { self?.justCopied = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, id = clip.id] in
+            if self?.justCopied == id { self?.justCopied = nil }
         }
     }
 

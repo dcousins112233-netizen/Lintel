@@ -12,7 +12,8 @@ for pid in "${PIDS[@]}"; do wait "$pid"; done
 lipo -create "$WORK/arm64" "$WORK/x86_64" -output "$APP/Contents/MacOS/Lintel"
 cp Info.plist "$APP/Contents/Info.plist"
 cp build/work/Lintel.icns "$APP/Contents/Resources/Lintel.icns"
-codesign --force --sign - "$APP"
+# The hardened runtime stops other programs from loading code into Lintel.
+codesign --force --sign - --options runtime --entitlements Lintel.entitlements "$APP"
 ditto -c -k --keepParent "$APP" "$OUT/Lintel.zip"
-cp -R Sources Tools Info.plist build.sh package.sh README.md .gitignore "$OUT/code/"
+cp -R Sources Tools Info.plist Lintel.entitlements build.sh package.sh README.md LICENSE .gitignore "$OUT/code/"
 echo "Made $OUT/Lintel.zip"

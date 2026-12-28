@@ -8,8 +8,8 @@
 	<key>CFBundleExecutable</key><string>Lintel</string>
 	<key>CFBundleIconFile</key><string>Lintel</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleShortVersionString</key><string>1.1</string>
+	<key>CFBundleVersion</key><string>2</string>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSCalendarsFullAccessUsageDescription</key><string>Lintel shows your next events and adds the ones you type and confirm. It never changes existing events.</string>

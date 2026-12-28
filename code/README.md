@@ -24,6 +24,7 @@ Only do this if you trust the person who sent you here.
 
 - There's no Dock icon. Settings and Quit are in Lintel's menu bar icon.
 - **The red close button quits apps by default.** Change it in Settings > Red close button.
+- Clipboard history is kept in memory only. It clears after an hour, when the Mac locks, or when Lintel quits.
 - Calendar, Spotify and clipboard history are off until you turn them on, and macOS asks first where permission is needed.
 - Nothing is collected or sent anywhere. Lintel only goes online to load Spotify album art.
 - Tidying event names uses Apple Intelligence on your Mac. Without it, your words are used as typed.
@@ -31,4 +32,12 @@ Only do this if you trust the person who sent you here.
 
 ## Build it yourself
 
-With Apple's Command Line Tools installed, run `./build.sh`. It builds Lintel, installs it in Applications and opens it.
+With Apple's Command Line Tools installed, open the `code` folder in Terminal and run `./build.sh`. It builds Lintel, installs it in Applications and opens it.
+
+## License
+
+Copyright (C) 2026 dcousins112233-netizen
+
+Lintel is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+Lintel is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) file for the full terms.

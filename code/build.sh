@@ -50,7 +50,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/Lintel" "$APP/Contents/MacOS/Lintel"
 cp Info.plist "$APP/Contents/Info.plist"
 cp "$ICNS" "$APP/Contents/Resources/Lintel.icns"
-codesign --force --sign - "$APP"
+# The hardened runtime stops other programs from loading code into Lintel.
+codesign --force --sign - --options runtime --entitlements Lintel.entitlements "$APP"
 echo "Built $APP"
 
 if [[ $LAUNCH == 1 ]]; then open -n "$APP" --args ${ARGS[@]+"${ARGS[@]}"}; fi

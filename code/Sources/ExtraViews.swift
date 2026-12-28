@@ -271,7 +271,7 @@ struct ClipboardView: View {
             switch history.state {
             case .off:
                 EmptyPage(symbol: "doc.on.clipboard", title: "Keep your last \(ClipboardHistory.limit) copies",
-                          detail: "They stay on this Mac and vanish when Lintel quits. Copies that password managers mark as private are skipped.",
+                          detail: "They stay on this Mac and clear after an hour, when it locks, or when Lintel quits. Copies marked private by password managers are skipped.",
                           ink: ink, still: still, button: "Turn On", action: history.turnOn)
             case .needsPermission:
                 EmptyPage(symbol: "doc.on.clipboard", title: "macOS is asking every time",

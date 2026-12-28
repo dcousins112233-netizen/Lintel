@@ -86,19 +86,26 @@ struct StatsView: View {
 
     // MARK: Apps
 
-    /// The biggest apps, then one line for everything else, so the list adds up to the total.
+    /// The biggest apps, then whatever RAM they don't account for. Apps can add up to more than the
+    /// Mac's RAM, because their figures include memory that is compressed or moved to disk.
     private var rows: [AppUsage] {
         guard !apps.apps.isEmpty else { return [] }
         let top = Array(apps.apps.filter { $0.id != "macOS" }.prefix(8))
         let listed = top.reduce(0) { $0 + $1.bytes }
         let rest = stats.memoryUsed > listed ? stats.memoryUsed - listed : 0
-        return top + [AppUsage(id: "rest", name: "Everything else", bytes: rest, processes: 0)]
+        return rest == 0 ? top : top + [AppUsage(id: "rest", name: "Everything else", bytes: rest, processes: 0)]
     }
 
     private var list: some View {
         ScrollView {
             VStack(spacing: 4) {
                 if rows.isEmpty { Text("Measuring…").opacity(0.92).frame(maxWidth: .infinity, alignment: .leading) }
+                if !rows.isEmpty {
+                    Text("Includes compressed + disk").font(.system(size: 10, weight: .medium)).opacity(0.85)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel("App memory, including memory that is compressed or on disk")
+                }
                 ForEach(rows) { app in
                     HStack(spacing: 6) {
                         Group {
