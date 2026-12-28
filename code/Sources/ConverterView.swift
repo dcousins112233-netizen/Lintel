@@ -39,7 +39,7 @@ struct ConverterView: View {
             Image(systemName: "arrow.down.doc.fill").font(.system(size: 26, weight: .semibold)).frame(width: 34).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Drop files onto the notch").font(.system(size: 14, weight: .semibold))
-                Text("Images, audio, MOV video and documents").font(.system(size: 12, weight: .medium)).opacity(0.85)
+                Text("Images, audio, video, PDFs and documents").font(.system(size: 12, weight: .medium)).opacity(0.85)
                 PillButton(title: "Choose Files…", ink: ink, still: still, wide: false, action: chooseFiles).padding(.top, 6)
             }
             Spacer(minLength: 0)
@@ -52,10 +52,15 @@ struct ConverterView: View {
             header(batch.kind.symbol, batch.files.count == 1 ? batch.files[0].lastPathComponent : batch.kind.label(batch.files.count),
                    "Saves to \(converter.folderName(batch.kind))" + skippedNote, close: "Cancel")
             Spacer(minLength: 6)
-            HStack(spacing: 8) {
-                ForEach(converter.formats(for: batch), id: \.self) { format in
-                    PillButton(title: format.title, ink: ink, still: still, wide: true) { converter.choose(format) }
-                        .accessibilityLabel("Convert to \(format.title)")
+            let formats = converter.formats(for: batch), perRow = formats.count > 5 ? (formats.count + 1) / 2 : formats.count
+            VStack(spacing: 6) {
+                ForEach(Array(stride(from: 0, to: formats.count, by: max(perRow, 1))), id: \.self) { start in
+                    HStack(spacing: 6) {
+                        ForEach(formats[start..<min(start + perRow, formats.count)], id: \.self) { format in
+                            PillButton(title: format.title, ink: ink, still: still, wide: true, height: formats.count > 5 ? 28 : 30) { converter.choose(format) }
+                                .accessibilityLabel(format == .words ? "Get the text out" : "Convert to \(format.title)")
+                        }
+                    }
                 }
             }
         }
@@ -157,9 +162,9 @@ struct PillButton: View {
         Button(action: action) {
             Text(title).font(.system(size: 12.5, weight: .semibold))
                 .padding(.horizontal, 14).frame(maxWidth: wide ? .infinity : nil, minHeight: height)
-                .background(ink.opacity(0.12), in: .capsule).contentShape(.capsule)
+                .glassControl(ink, still: still)
         }
-        .buttonStyle(PressStyle(still: still))
+        .buttonStyle(PressStyle(still: still, depth: 0.95))
     }
 }
 

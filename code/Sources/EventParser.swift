@@ -33,9 +33,13 @@ struct EventParser {
     private static let monthPattern = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
     /// Long, distinctive words that are safe to correct when one letter is off.
     private static let correctable = weekdays + months.filter { $0.count > 5 } + ["tomorrow", "evening", "afternoon", "morning", "tonight"]
+    /// Real words that are one letter away from those, so they're never "corrected".
+    private static let realWords: Set<String> = ["sundae", "sundry", "sunray", "sunway", "sundar", "mourning", "moaning", "mooning", "augusta"]
+    /// The furthest ahead, and the longest, an event can be. Anything bigger is left in the name.
+    private static let mostDays = 3660.0, longestDays = 366.0
 
     func parse(_ note: String) -> EventDraft? {
-        var text = Self.corrected(note)
+        var text = Self.guardingExam(Self.corrected(Self.plainDigits(note)))
         var day: Date?, exact: Date?, minutes: Int?, wholeDays: Int?
         var time: (hour: Int, minute: Int)?, end: (hour: Int, minute: Int)?
         let today = calendar.startOfDay(for: now)
@@ -43,7 +47,7 @@ struct EventParser {
 
         // Length, and "in 20 minutes".
         let number = "(half an|an|a|\\d+(?:\\.\\d+)?)", unit = "(hours?|hrs?|h|minutes?|mins?|m|days?|weeks?)"
-        if let m = Self.take("\\bin \(number)\\s*\(unit)\\b", &text), let amount = Self.amount(m[1]) {
+        if let m = Self.take("\\bin \(number)\\s*\(unit)\\b", &text, where: { Self.fits($0, Self.mostDays) }), let amount = Self.amount(m[1]) {
             switch m[2]!.prefix(1).lowercased() {
             case "h": exact = now.addingTimeInterval(amount * 3600)
             case "m": exact = now.addingTimeInterval(amount * 60)
@@ -51,8 +55,8 @@ struct EventParser {
             default: day = shift(Int(amount * 7))
             }
         }
-        if let m = Self.take("\\bfor (?:about )?\(number)\\s*\(unit)(?:\\s*(?:and )?(a half|\\d+)\\s*(?:minutes?|mins?|m)?)?\\b", &text)
-            ?? Self.take("\\b(\\d+(?:\\.\\d+)?)[\\s-]*(hours?|hrs?|minutes?|mins?)\\b", &text), let amount = Self.amount(m[1]) {
+        if let m = Self.take("\\bfor (?:about )?\(number)\\s*\(unit)(?:\\s*(?:and )?(a half|\\d{1,3})\\s*(?:minutes?|mins?|m)?)?\\b", &text, where: { Self.fits($0, Self.longestDays) })
+            ?? Self.take("\\b(\\d+(?:\\.\\d+)?)[\\s-]*(hours?|hrs?|minutes?|mins?)\\b", &text, where: { Self.fits($0, Self.longestDays) }), let amount = Self.amount(m[1]) {
             let extra = m.count > 3 ? m[3] : nil
             switch m[2]!.prefix(1).lowercased() {
             case "h": minutes = Int(amount * 60) + (extra == "a half" ? 30 : Int(extra ?? "") ?? 0)
@@ -65,29 +69,35 @@ struct EventParser {
         // The day.
         let suffix = "(?:st|nd|rd|th)?"
         if let m = Self.take("\\b(?:on )?(20\\d{2})-(\\d{1,2})-(\\d{1,2})\\b", &text) {
-            day = date(year: Int(m[1]!), month: Int(m[2]!)!, day: Int(m[3]!)!)
+            day = date(year: Self.whole(m[1]), month: Self.whole(m[2]), day: Self.whole(m[3]))
         } else if let m = Self.take("\\b(?:on )?(?:the )?\(Self.monthPattern)\\.? (?:the )?(\\d{1,2})\(suffix)(?:,? (20\\d{2}))?\\b(?!:)", &text) {
-            day = date(year: m[3].flatMap { Int($0) }, month: Self.month(m[1]!), day: Int(m[2]!)!)
+            day = date(year: Self.whole(m[3]), month: Self.month(m[1]!), day: Self.whole(m[2]))
         } else if let m = Self.take("\\b(?:on )?(?:the )?(\\d{1,2})\(suffix) (?:of )?\(Self.monthPattern)\\b(?:,? (20\\d{2}))?", &text) {
-            day = date(year: m[3].flatMap { Int($0) }, month: Self.month(m[2]!), day: Int(m[1]!)!)
+            day = date(year: Self.whole(m[3]), month: Self.month(m[2]!), day: Self.whole(m[1]))
         } else if let m = Self.take("\\b(?:on )?(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?\\b", &text) {
-            let a = Int(m[1]!)!, b = Int(m[2]!)!
-            let year = m[3].flatMap { Int($0) }.map { $0 < 100 ? $0 + 2000 : $0 }
+            let a = Self.whole(m[1]), b = Self.whole(m[2])
+            let year = Self.whole(m[3]).map { $0 < 100 ? $0 + 2000 : $0 }
             day = monthFirst ? date(year: year, month: a, day: b) ?? date(year: year, month: b, day: a)
                              : date(year: year, month: b, day: a) ?? date(year: year, month: a, day: b)
         } else if let m = Self.take("\\b(?:on )?the (\\d{1,2})(?:st|nd|rd|th)\\b", &text) {
-            day = nextMonthly(Int(m[1]!)!)
+            day = Self.whole(m[1]).flatMap(nextMonthly)
         }
         var weekday: Int?, nextWeek = false
+        let dated = day != nil
+        // "Tomorrow" and "today" come before day names: in "SAT prep tomorrow", SAT is part of the name.
+        // Alongside a date they only count if they agree with it.
+        func agrees(_ other: Date?) -> Bool { day == nil || day == other }
+        if agrees(shift(2)), Self.take("\\b(?:the )?day after tomorrow\\b", &text) != nil { day = shift(2)
+        } else if agrees(shift(1)), Self.take("\\b(?:tomorrow|tmrw|tmr|tmw)\\b", &text) != nil { day = shift(1)
+        } else if agrees(today), Self.take("\\btoday\\b", &text) != nil { day = today
+        } else if day == nil, text.range(of: "\\b(?:tonight|this (?:morning|afternoon|evening))\\b", options: [.regularExpression, .caseInsensitive]) != nil { day = today }
+        func index(_ name: String?) -> Int? { name.flatMap { name in Self.weekdays.firstIndex { $0.hasPrefix(name.lowercased().prefix(3)) } } }
+        func isThatDay(_ m: [String?]) -> Bool { day.map { calendar.component(.weekday, from: $0) - 1 == index(m[2]) } ?? true }
         // Taken even when there's also a date, as in "monday 4 jan", so it doesn't end up in the name.
-        let spare = day != nil
-        if let m = Self.take("\\b(?:on )?(?:(next|this|coming) )?(\(Self.weekdays.joined(separator: "|")))\\b", &text)
-            ?? Self.take("\\b(?:on )?(?:(next|this|coming) )?(mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b", &text) {
-            if !spare { weekday = Self.weekdays.firstIndex { $0.hasPrefix(m[2]!.lowercased().prefix(3)) }; nextWeek = m[1]?.lowercased() == "next" }
-        } else if Self.take("\\b(?:the )?day after tomorrow\\b", &text) != nil { day = shift(2)
-        } else if Self.take("\\b(?:tomorrow|tmrw|tmr|tmw)\\b", &text) != nil { day = shift(1)
-        } else if Self.take("\\btoday\\b", &text) != nil { day = today
-        } else if Self.take("\\bnext week\\b", &text) != nil { day = shift(7) }
+        if let m = Self.take("\\b(?:on )?(?:(next|this|coming) )?(\(Self.weekdays.joined(separator: "|")))\\b", &text, where: { dated || isThatDay($0) })
+            ?? Self.take("\\b(?:on )?(?:(next|this|coming) )?(mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b", &text, where: isThatDay) {
+            if day == nil { weekday = index(m[2]); nextWeek = m[1]?.lowercased() == "next" }
+        } else if day == nil, Self.take("\\bnext week\\b", &text) != nil { day = shift(7) }
 
         // The time of day.
         var part: String?
@@ -133,7 +143,7 @@ struct EventParser {
             } else if ahead == 0, let time, let start = moment(today, time), start <= now { ahead = 7 }
             day = shift(ahead)
         }
-        let words = Self.tidy(text)
+        let words = Self.tidy(text).replacingOccurrences(of: Self.exam, with: "SAT")
         let named = words.isEmpty ? "New event" : words.prefix(1).uppercased() + words.dropFirst()
         var draft = EventDraft(title: named, location: "", start: now, end: now, isAllDay: false, words: words)
         if let split = words.range(of: "\\s(?:at|@|in)\\s+(?=\\S)", options: [.regularExpression, .caseInsensitive]) {
@@ -186,6 +196,27 @@ struct EventParser {
         }
     }
 
+    private static func whole(_ text: String?) -> Int? { text.flatMap { Int($0) } }
+
+    /// Whether an amount and its unit, the first two groups, come to at most `most` days.
+    private static func fits(_ groups: [String?], _ most: Double) -> Bool {
+        guard let amount = amount(groups[1]), let unit = groups[2]?.lowercased().first else { return false }
+        return amount * (["m": 1.0 / 1440, "h": 1.0 / 24, "w": 7][unit] ?? 1) <= most
+    }
+
+    /// Turns the digits of other scripts, such as ٣, into 0 to 9.
+    private static func plainDigits(_ note: String) -> String {
+        var plain = String.UnicodeScalarView()
+        for scalar in note.unicodeScalars {
+            if !scalar.isASCII, scalar.properties.numericType == .decimal, let value = scalar.properties.numericValue {
+                plain.append(contentsOf: String(Int(value)).unicodeScalars)
+            } else {
+                plain.append(scalar)
+            }
+        }
+        return String(plain)
+    }
+
     private static func month(_ name: String) -> Int { (months.firstIndex { $0.hasPrefix(name.lowercased().prefix(3)) } ?? 0) + 1 }
 
     /// Without am or pm, 1 to 7 are taken as afternoon and 8 to 11 as morning.
@@ -203,7 +234,8 @@ struct EventParser {
         }
     }
 
-    private func date(year: Int?, month: Int, day: Int) -> Date? {
+    private func date(year: Int?, month: Int?, day: Int?) -> Date? {
+        guard let month, let day else { return nil }
         let today = calendar.startOfDay(for: now), current = calendar.component(.year, from: now)
         // Far enough ahead to reach the next 29 February.
         for candidate in year.map({ [$0] }) ?? Array(current...(current + 8)) {
@@ -236,9 +268,34 @@ struct EventParser {
     private static func corrected(_ note: String) -> String {
         note.split(whereSeparator: \.isWhitespace).map { word in
             let plain = word.lowercased()
-            guard plain.count >= 5, !correctable.contains(plain) else { return String(word) }
+            if isTomorrow(plain) { return "tomorrow" }
+            guard plain.count >= 5, !correctable.contains(plain), !realWords.contains(plain) else { return String(word) }
             return correctable.first { isOneSlip(plain, $0) } ?? String(word)
         }.joined(separator: " ")
+    }
+
+    /// "Tomorrow" is misspelled in more ways than one slip covers: tommrow, tommorow, tomarow, 2moro.
+    private static func isTomorrow(_ word: String) -> Bool {
+        word.range(of: "^(?:(?:t|2)[ou]*m+[aeou]*r+[aeou]*w+|(?:to|2)m+[ao]r+o|tomoz)$", options: .regularExpression) != nil
+    }
+
+    /// Stands in for "SAT" while the day is read, so the exam isn't taken for Saturday.
+    private static let exam = "S\u{2060}AT"
+
+    /// "SAT" in capitals next to a word about studying is the exam. A note all in capitals doesn't say either way.
+    private static func guardingExam(_ note: String) -> String {
+        guard note.contains(where: \.isLowercase) else { return note }
+        let study = ["study", "studying", "prep", "practice", "practise", "test", "exam", "review", "revision", "class", "course", "lesson", "tutor", "tutoring", "math", "maths", "reading", "writing", "homework", "mock", "score", "scores"]
+        func isStudy(_ word: String) -> Bool {
+            let word = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            return study.contains(word) || (word.count >= 5 && study.contains { isOneSlip(word, $0) })
+        }
+        var words = note.split(whereSeparator: \.isWhitespace).map(String.init)
+        for index in words.indices where words[index] == "SAT" {
+            let before = words[..<index].reversed().first { !["for", "the", "my", "an", "a"].contains($0.lowercased()) }
+            if (index + 1 < words.count && isStudy(words[index + 1])) || before.map(isStudy) == true { words[index] = exam }
+        }
+        return words.joined(separator: " ")
     }
 
     /// One letter missing, added, wrong or swapped with its neighbour.

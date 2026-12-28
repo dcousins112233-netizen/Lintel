@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Page: Int, CaseIterable, Identifiable {
-    case home, calendar, timer, clipboard, files, convert, music, system
+    case home, calendar, timer, clipboard, notes, mirror, files, convert, music, sound, system
     var id: Int { rawValue }
 
     var title: String {
@@ -10,8 +10,11 @@ enum Page: Int, CaseIterable, Identifiable {
         case .calendar: "Calendar"
         case .timer: "Timer"
         case .clipboard: "Clipboard"
+        case .notes: "Notes"
+        case .mirror: "Mirror"
         case .files: "Files"
         case .music: "Music"
+        case .sound: "Sound"
         case .convert: "Convert"
         case .system: "System"
         }
@@ -23,27 +26,32 @@ enum Page: Int, CaseIterable, Identifiable {
         case .calendar: "calendar"
         case .timer: "stopwatch.fill"
         case .clipboard: "doc.on.clipboard"
+        case .notes: "note.text"
+        case .mirror: "web.camera.fill"
         case .files: "tray.fill"
         case .music: "music.note"
+        case .sound: "speaker.wave.2.fill"
         case .convert: "arrow.triangle.2.circlepath"
         case .system: "cpu"
         }
     }
+
+    /// Pages that belong together share one place in the menu, with a switch between them.
+    static let pairs: [[Page]] = [[.calendar, .timer], [.clipboard, .notes], [.files, .convert], [.music, .sound]]
+    var pair: [Page]? { Self.pairs.first { $0.contains(self) } }
 }
 
 /// The strip either side of the notch: pages on both sides, Settings at the far right.
 struct MenuStrip: View {
     @ObservedObject var model: IslandModel
     let ink: Color
-    /// Backing that keeps the icons readable over any wallpaper.
-    let plate: Color
     let still: Bool
     let openSettings: () -> Void
 
     private static let slot: CGFloat = 26
 
-    private static let left: [Page] = [.home, .calendar, .timer, .clipboard, .files]
-    private static let right: [Page] = [.convert, .music, .system]
+    private static let left: [Page] = [.home, .calendar, .clipboard, .mirror]
+    private static let right: [Page] = [.files, .music, .system]
 
     var body: some View {
         HStack(spacing: 5) {
@@ -52,7 +60,7 @@ struct MenuStrip: View {
             group(Self.right)
             Button(action: openSettings) { icon("gearshape.fill") }
                 .buttonStyle(PressStyle(still: still))
-                .background(plate, in: .capsule)
+                .glassControl(ink, 0.03, still: still)
                 .accessibilityLabel("Settings")
         }
         .foregroundStyle(ink)
@@ -61,15 +69,16 @@ struct MenuStrip: View {
 
     private func group(_ pages: [Page]) -> some View {
         // The highlight slides within a group, and fades when it crosses the notch.
-        let place = pages.firstIndex(of: model.page)
+        let place = pages.firstIndex { $0 == model.page || $0.pair?.contains(model.page) == true }
         let resting = pages.first == .home ? pages.count - 1 : 0
         return HStack(spacing: 0) {
             ForEach(pages) { page in
+                let name = page.pair?.map(\.title).joined(separator: " and ") ?? page.title
                 Button { model.page = page } label: { icon(page.symbol) }
                     .buttonStyle(PressStyle(still: still))
-                    .help(page.title)
-                    .accessibilityLabel(page.title)
-                    .accessibilityAddTraits(model.page == page ? .isSelected : [])
+                    .help(name)
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(place.map { pages[$0] } == page ? .isSelected : [])
             }
         }
         .background(alignment: .leading) {
@@ -79,12 +88,55 @@ struct MenuStrip: View {
                 .animation(still ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.page)
         }
         .padding(.horizontal, 1)
-        .background(plate, in: .capsule)
+        .glassControl(ink, 0.03, still: still)
     }
 
     private func icon(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold))
             .frame(width: Self.slot, height: 22).contentShape(.rect)
+    }
+}
+
+/// Switches between two pages that share a place in the menu.
+struct PairSwitch: View {
+    @ObservedObject var model: IslandModel
+    let pair: [Page]
+    let ink: Color
+    let still: Bool
+    let pickColor: () -> Void
+
+    private static let slot: CGFloat = 30
+
+    var body: some View {
+        VStack(spacing: 8) {
+            VStack(spacing: 0) {
+                ForEach(pair) { page in
+                    Button { model.page = page } label: {
+                        Image(systemName: page.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: Self.slot).contentShape(.rect)
+                    }
+                    .buttonStyle(PressStyle(still: still))
+                    .help(page.title)
+                    .accessibilityLabel(page.title)
+                    .accessibilityAddTraits(model.page == page ? .isSelected : [])
+                }
+            }
+            .background(alignment: .top) {
+                Capsule().fill(ink.opacity(0.22)).frame(width: 24, height: Self.slot - 4)
+                    .offset(y: 2 + CGFloat(pair.firstIndex(of: model.page) ?? 0) * Self.slot)
+                    .animation(still ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.page)
+            }
+            .glassControl(ink, 0.03, still: still)
+            if pair.contains(.clipboard) {
+                Button(action: pickColor) {
+                    Image(systemName: "eyedropper").font(.system(size: 11.5, weight: .semibold)).frame(width: 28, height: 28)
+                        .glassControl(ink, 0.03, still: still, in: .circle)
+                }
+                .buttonStyle(PressStyle(still: still))
+                .help("Copy a color from the screen")
+                .accessibilityLabel("Copy a color from the screen")
+            }
+        }
+        .foregroundStyle(ink)
     }
 }
 
@@ -97,7 +149,9 @@ struct HomeView: View {
     @ObservedObject var shelf: FileShelf
     @ObservedObject var calendar: CalendarFeed
     @ObservedObject var countdown: Countdown
+    @ObservedObject var stopwatch: Stopwatch
     @ObservedObject var clipboard: ClipboardHistory
+    @ObservedObject var sound: AudioDevices
     let ink: Color
     let still: Bool
 
@@ -109,7 +163,9 @@ struct HomeView: View {
         self.shelf = shelf
         calendar = extras.calendar
         countdown = extras.countdown
+        stopwatch = extras.stopwatch
         clipboard = extras.clipboard
+        sound = extras.sound
         self.ink = ink
         self.still = still
     }
@@ -126,8 +182,12 @@ struct HomeView: View {
                     tile(.clipboard, clipboardSummary) { symbol(.clipboard) }
                 }
                 HStack(spacing: Self.gap) {
-                    tile(.files, shelf.files.isEmpty ? "None held" : "\(shelf.files.count) held") { symbol(.files) }
-                    tile(.convert, convertSummary) { symbol(.convert) }
+                    // A conversion in progress matters more than what's held.
+                    if converter.phase == .empty {
+                        tile(.files, shelf.files.isEmpty ? "Hold or convert" : "\(shelf.files.count) held") { symbol(.files) }
+                    } else {
+                        tile(.convert, convertSummary) { symbol(.convert) }
+                    }
                     tile(.music, musicSummary) {
                         if let art = player.artwork, track != nil {
                             Image(nsImage: art).resizable().scaledToFill().frame(width: 17, height: 17)
@@ -137,12 +197,20 @@ struct HomeView: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) { playButton }
+                    tile(.sound, soundSummary) { symbol(.sound) }
                     tile(.system, "\(stats.cpuText) · \(stats.memoryUsedText) GB") { symbol(.system) }
                 }
             }
         }
         .foregroundStyle(ink)
         .padding(9)
+        .onAppear { sound.begin() }
+        .onDisappear { sound.end() }
+    }
+
+    private var soundSummary: String {
+        if sound.output.muted == true { return "Muted" }
+        return sound.output.devices.first { $0.id == sound.output.current }?.name ?? "Speakers and mics"
     }
 
     private func tile(_ page: Page, title: String? = nil, trailing: CGFloat = 10, _ summary: String, @ViewBuilder icon: () -> some View) -> some View {
@@ -154,13 +222,13 @@ struct HomeView: View {
                 }
                 Text(summary).font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.92)
                     .contentTransition(still ? .identity : .opacity)
-                    .animation(still ? nil : .smooth(duration: 0.3), value: summary)
+                    // These two change every second or two, so fading them would never stop.
+                    .animation(still || page == .timer || page == .system ? nil : .smooth(duration: 0.3), value: summary)
             }
             .lineLimit(1)
             .padding(.leading, 10).padding(.trailing, trailing)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(ink.opacity(0.06), in: .rect(cornerRadius: 12, style: .continuous))
-            .contentShape(.rect)
+            .glassControl(ink, 0.03, still: still, in: .rect(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressStyle(still: still, depth: 0.96))
         .accessibilityLabel("\(title ?? page.title), \(summary)")
@@ -188,10 +256,10 @@ struct HomeView: View {
 
     private var timerSummary: String {
         switch countdown.state {
-        case .idle: "Not running"
+        case .idle: stopwatch.isRunning ? Stopwatch.short(stopwatch.elapsed()) : "Not running"
         case .running: countdown.text
         case .paused: "\(countdown.text) paused"
-        case .finished: "Time's up"
+        case .finished: countdown.finishedTitle
         }
     }
 

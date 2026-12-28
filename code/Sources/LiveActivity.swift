@@ -11,18 +11,23 @@ struct Activity: Equatable {
     let color: Color
     /// Width of the black wing on each side.
     let wing: CGFloat
+    /// The symbol's own color, when it differs from the text's.
+    var tint: Color?
 }
 
-/// Picks what the closed island shows: a passing alert first, otherwise the running timer.
+/// Picks what the closed island shows: a passing alert first, otherwise the running timer or stopwatch.
 @MainActor
 final class LiveActivity: ObservableObject {
     @Published private(set) var current: Activity?
     private let countdown: Countdown
+    private let stopwatch: Stopwatch
     private var alert: Activity?
     private var alertEnd: DispatchWorkItem?
 
-    init(countdown: Countdown) {
+    init(countdown: Countdown, stopwatch: Stopwatch) {
         self.countdown = countdown
+        self.stopwatch = stopwatch
+        stopwatch.onChange = { [weak self] in self?.update() }
         countdown.onChange = { [weak self] in self?.update() }
         countdown.onFinish = { [weak self] in self?.timeIsUp() }
     }
@@ -49,7 +54,7 @@ final class LiveActivity: ObservableObject {
     }
 
     private func timeIsUp() {
-        show(Activity(symbol: "bell.fill", text: "Time's up", color: Color(red: 1, green: 0.72, blue: 0.3), wing: 80), for: 10)
+        show(Activity(symbol: "bell.fill", text: countdown.finishedTitle, color: Color(red: 1, green: 0.72, blue: 0.3), wing: countdown.focus == nil ? 80 : 92), for: 10)
         for beat in 0..<3 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(beat) * 1.1) { [countdown] in
                 // Silent as soon as it's dismissed.
@@ -64,6 +69,9 @@ final class LiveActivity: ObservableObject {
         if next == nil, countdown.isActive {
             let paused = if case .paused = countdown.state { true } else { false }
             next = Activity(symbol: paused ? "pause.fill" : "stopwatch.fill", text: countdown.text, color: .white, wing: countdown.left >= 3600 ? 72 : 58)
+        }
+        if next == nil, stopwatch.isRunning {
+            next = Activity(symbol: "stopwatch", text: Stopwatch.short(stopwatch.elapsed()), color: .white, wing: stopwatch.elapsed() >= 3600 ? 72 : 58)
         }
         if next != current { current = next }
     }
@@ -98,7 +106,7 @@ final class HeadphoneMonitor {
         if Self.isWireless(now), let name = Self.name(now) { onConnect(name) }
     }
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    private nonisolated static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
@@ -114,7 +122,7 @@ final class HeadphoneMonitor {
         return type == kAudioDeviceTransportTypeBluetooth || type == kAudioDeviceTransportTypeBluetoothLE
     }
 
-    static func name(_ id: AudioObjectID) -> String? {
+    nonisolated static func name(_ id: AudioObjectID) -> String? {
         var name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size), address = address(kAudioObjectPropertyName)
         guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name) == noErr else { return nil }
         return name?.takeRetainedValue() as String?
@@ -170,13 +178,21 @@ final class Extras {
     let countdown: Countdown
     let clipboard: ClipboardHistory
     let activity: LiveActivity
+    let stopwatch = Stopwatch()
+    let sound = AudioDevices()
+    let lyrics: Lyrics
+    let mac = MacInfo()
+    let mirror = Mirror()
+    let notes: Notes
 
-    init(calendar: CalendarFeed? = nil, clipboard: ClipboardHistory? = nil) {
+    init(calendar: CalendarFeed? = nil, clipboard: ClipboardHistory? = nil, lyrics: Lyrics? = nil, notes: Notes? = nil) {
         let feed = calendar ?? CalendarFeed()
         self.calendar = feed
         composer = EventComposer(feed: feed)
         self.clipboard = clipboard ?? ClipboardHistory()
+        self.notes = notes ?? Notes()
         countdown = Countdown()
-        activity = LiveActivity(countdown: countdown)
+        self.lyrics = lyrics ?? Lyrics()
+        activity = LiveActivity(countdown: countdown, stopwatch: stopwatch)
     }
 }

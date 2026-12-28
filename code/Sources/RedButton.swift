@@ -39,7 +39,8 @@ final class RedButton {
         // Where the red button sits, in both plain and tall title bars.
         let corner = CGRect(x: window.frame.minX + 3, y: window.frame.minY + 3, width: 40, height: 44)
         guard corner.contains(point), !watching.contains(window.id),
-              let app = NSRunningApplication(processIdentifier: window.pid), Self.mayQuit(app) else { return }
+              let app = NSRunningApplication(processIdentifier: window.pid), Self.mayQuit(app),
+              !settings.redButtonExceptions.contains(app.bundleIdentifier ?? "") else { return }
         watching.insert(window.id)
         let before = Set(WindowList.windows(of: window.pid).filter { $0.state == .shown }.map(\.id))
         Task {
@@ -103,7 +104,7 @@ enum WindowList {
 
     // macOS has no public way to tell a minimized window from a closed one without Accessibility
     // access. These are looked up at run time: if they ever disappear, the feature turns itself off.
-    private static let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private nonisolated(unsafe) static let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
     private static func function<T>(_ name: String, _ type: T.Type) -> T? {
         library.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: type) }
     }

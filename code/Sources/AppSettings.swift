@@ -40,6 +40,11 @@ final class AppSettings: ObservableObject {
     /// Even if the app has other windows open.
     @Published var redButtonAlways: Bool { didSet { store.set(redButtonAlways, forKey: "redButtonAlways") } }
 
+    /// Bundle identifiers of apps the red button never quits.
+    @Published var redButtonExceptions: [String] { didSet { store.set(redButtonExceptions, forKey: "redButtonExceptions") } }
+    /// Volume and brightness sliders at the screen edges.
+    @Published var edgeSliders: Bool { didSet { store.set(edgeSliders, forKey: "edgeSliders") } }
+
     init() {
         theme = Theme(rawValue: store.string(forKey: "theme") ?? "") ?? .system
         let saved = store.object(forKey: "opacity") == nil ? 0.35 : store.double(forKey: "opacity")
@@ -47,6 +52,8 @@ final class AppSettings: ObservableObject {
         openDepth = min(max(store.double(forKey: "openDepth"), 0), 1)
         redButtonQuits = store.object(forKey: "redButtonQuits") == nil || store.bool(forKey: "redButtonQuits")
         redButtonAlways = store.bool(forKey: "redButtonAlways")
+        redButtonExceptions = store.stringArray(forKey: "redButtonExceptions") ?? []
+        edgeSliders = store.object(forKey: "edgeSliders") == nil || store.bool(forKey: "edgeSliders")
     }
 }
 

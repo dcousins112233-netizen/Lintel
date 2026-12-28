@@ -6,13 +6,17 @@ import SwiftUI
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let settings: AppSettings
     private let loginItem: LoginItem
+    private let clipboard: ClipboardHistory
+    private let lyrics: Lyrics
     private let onVisibilityChange: (Bool) -> Void
     private var window: NSWindow?
     private var themeObserver: AnyCancellable?
 
-    init(settings: AppSettings, loginItem: LoginItem, onVisibilityChange: @escaping (Bool) -> Void) {
+    init(settings: AppSettings, loginItem: LoginItem, clipboard: ClipboardHistory, lyrics: Lyrics, onVisibilityChange: @escaping (Bool) -> Void) {
         self.settings = settings
         self.loginItem = loginItem
+        self.clipboard = clipboard
+        self.lyrics = lyrics
         self.onVisibilityChange = onVisibilityChange
     }
 
@@ -28,7 +32,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { onVisibilityChange(false) }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, loginItem: loginItem)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, loginItem: loginItem, clipboard: clipboard, lyrics: lyrics)))
         window.title = "Lintel Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
@@ -42,6 +46,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var loginItem: LoginItem
+    @ObservedObject var clipboard: ClipboardHistory
+    @ObservedObject var lyrics: Lyrics
     var tipAddress = Tips.address
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -51,6 +57,12 @@ struct SettingsView: View {
                 Toggle("Open at login", isOn: Binding(get: { loginItem.isOn }, set: { loginItem.set($0) }))
                 if let note = loginItem.problem ?? (loginItem.needsApproval ? "Allow Lintel in System Settings > General > Login Items to finish." : nil) {
                     Text(note).font(.callout).foregroundStyle(.secondary)
+                }
+                Toggle("Keep clipboard history", isOn: Binding(get: { clipboard.state != .off }, set: { $0 ? clipboard.turnOn() : clipboard.turnOff() }))
+                Toggle("Volume and brightness sliders at the screen edges", isOn: $settings.edgeSliders)
+                Toggle(isOn: $lyrics.isOn) {
+                    Text("Song lyrics")
+                    Text("Sends the song, artist, album and length to LRCLIB, a free lyrics service.")
                 }
             }
             Section("Opening") {
@@ -69,6 +81,18 @@ struct SettingsView: View {
                 Toggle("Quit the app when I click it", isOn: $settings.redButtonQuits)
                 Toggle("Even if the app has other windows open", isOn: $settings.redButtonAlways)
                     .disabled(!settings.redButtonQuits)
+                LabeledContent("Never quit") {
+                    Menu(settings.redButtonExceptions.isEmpty ? "No apps" : settings.redButtonExceptions.map(Self.name).joined(separator: ", ")) {
+                        ForEach(exceptionChoices, id: \.self) { id in
+                            Toggle(Self.name(id), isOn: Binding(get: { settings.redButtonExceptions.contains(id) }, set: { on in
+                                settings.redButtonExceptions.removeAll { $0 == id }
+                                if on { settings.redButtonExceptions.append(id) }
+                            }))
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 220, alignment: .trailing)
+                }
+                .disabled(!settings.redButtonQuits)
                 Text(WindowList.isSupported
                      ? "Apps can still ask you to save first. Finder always stays open."
                      : "This version of macOS doesn't support this.")
@@ -101,10 +125,20 @@ struct SettingsView: View {
         .frame(width: 460, height: height)
     }
 
+    /// Apps that are open now, plus any already on the list.
+    private var exceptionChoices: [String] {
+        let open = NSWorkspace.shared.runningApplications.filter(RedButton.mayQuit).compactMap(\.bundleIdentifier)
+        return Set(open + settings.redButtonExceptions).sorted { Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedAscending }
+    }
+
+    private static func name(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.deletingPathExtension().lastPathComponent ?? id
+    }
+
     /// Everything at once where it fits. Smaller screens scroll.
     private var height: CGFloat {
         let screen = NSScreen.main?.visibleFrame.height ?? 800
-        return min(tipAddress.isEmpty ? 710 : 920, screen - 60)
+        return min(tipAddress.isEmpty ? 890 : 1100, screen - 60)
     }
 }
 

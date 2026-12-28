@@ -78,7 +78,8 @@ enum EventNamer {
             The user typed a calendar event. Give its short name with spelling and capitals fixed, and its place if one is mentioned. \
             Use only the user's own words. Never invent a place: leave it empty when there isn't one.
             """)
-        guard let answer = try? await session.respond(to: words, schema: schema, options: GenerationOptions(samplingMode: .greedy)).content,
+        // Newer SDKs call this "samplingMode", but only "sampling" builds with all of them.
+        guard let answer = try? await session.respond(to: words, schema: schema, options: GenerationOptions(sampling: .greedy)).content,
               let title = try? answer.value(String.self, forProperty: "title"),
               let location = try? answer.value(String.self, forProperty: "location") else { return nil }
         return check(title: title, location: location, words: words)

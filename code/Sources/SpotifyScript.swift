@@ -5,6 +5,10 @@ struct Track: Equatable {
     var id: String
     var title: String
     var artist: String
+    var album = ""
+    var shuffles = false
+    var repeats = false
+    var volume = 1.0
     var duration: Double
     var position: Double
     var isPlaying: Bool
@@ -24,56 +28,39 @@ enum PlayerState: Equatable {
     case track(Track)
 }
 
-/// Talks to the Spotify desktop app. Everything runs on one background queue, so a
-/// slow reply or an unanswered permission prompt never freezes the island.
-final class SpotifyScript: @unchecked Sendable {
+/// Talks to the Spotify desktop app with Apple events. Everything runs on one background queue,
+/// so a slow reply or an unanswered permission prompt never freezes the island.
+final class SpotifyScript: Sendable {
+    /// Spotify's own codes, from its scripting dictionary.
     enum Command: String {
-        case playPause = "playpause", next = "next track", previous = "previous track"
+        case playPause = "PlPs", next = "Next", previous = "Prev"
+    }
+
+    enum Setting: Sendable, Equatable {
+        case position(Double), volume(Double), shuffles(Bool), repeats(Bool)
     }
 
     static let bundleID = "com.spotify.client"
     private let queue = DispatchQueue(label: "local.lintel.spotify")
-    private var compiled: [String: NSAppleScript] = [:]
-
-    // The "is running" test means a script can never launch Spotify by itself.
-    static func source(_ body: String) -> String {
-        """
-        if application id "\(bundleID)" is not running then return {"closed"}
-        with timeout of 4 seconds
-            tell application id "\(bundleID)"
-                \(body)
-            end tell
-        end timeout
-        """
-    }
-
-    static let readBody = """
-        if player state is stopped then return {"idle"}
-        try
-            set t to current track
-            set art to ""
-            try
-                set art to artwork url of t
-            end try
-            if art is missing value then set art to ""
-            return {"track", id of t, name of t, artist of t, album of t, duration of t, player position, player state is playing, art}
-        on error number n
-            if n is -1743 or n is -1712 then error number n
-            return {"idle"}
-        end try
-        """
 
     func read() async -> PlayerState {
         await onQueue {
             if let blocked = self.permission(ask: false) { return blocked }
-            return self.run(Self.source(Self.readBody))
+            return Self.link()?.read() ?? .closed
         }
     }
 
     func send(_ command: Command) async {
         await onQueue {
             guard self.permission(ask: false) == nil else { return }
-            _ = self.run(Self.source(command.rawValue))
+            try? Self.link()?.send(command)
+        }
+    }
+
+    func set(_ setting: Setting) async {
+        await onQueue {
+            guard self.permission(ask: false) == nil else { return }
+            try? Self.link()?.set(setting)
         }
     }
 
@@ -84,6 +71,11 @@ final class SpotifyScript: @unchecked Sendable {
 
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { done in queue.async { done.resume(returning: work()) } }
+    }
+
+    /// Aimed at the running copy, so it can never launch Spotify by itself.
+    private static func link() -> SpotifyLink? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first.map { SpotifyLink(pid: $0.processIdentifier) }
     }
 
     /// nil when allowed; otherwise the state to show.
@@ -101,38 +93,90 @@ final class SpotifyScript: @unchecked Sendable {
         default: return .failed("Spotify isn't responding (\(status)).")
         }
     }
+}
 
-    private func run(_ source: String) -> PlayerState {
-        let script = compiled[source] ?? NSAppleScript(source: source)
-        guard let script else { return .failed("Couldn't talk to Spotify.") }
-        compiled[source] = script
-        var error: NSDictionary?
-        let reply = script.executeAndReturnError(&error)
-        if let error {
-            switch error[NSAppleScript.errorNumber] as? Int {
-            case -1743: return .denied
-            case -600: return .closed
-            default: return .failed("Spotify isn't responding.")
+/// Sends single Apple events to one running app and reads the replies. Unlike AppleScript,
+/// which Apple only supports on the main thread, this can be used in the background.
+struct SpotifyLink {
+    struct Failure: Error { let code: Int }
+    let pid: pid_t
+
+    func read() -> PlayerState {
+        do {
+            if try property("pPlS")?.enumCodeValue == Self.code("kPSS") { return .idle }
+            do {
+                let track = Self.specifier("pTrk")
+                func text(_ name: String) throws -> String {
+                    // "Missing value" arrives as a type, not as text.
+                    guard let value = try property(name, of: track), value.descriptorType != typeType else { return "" }
+                    return value.stringValue ?? ""
+                }
+                let id = try text("ID  "), title = try text("pnam"), artist = try text("pArt")
+                let album = try text("pAlb")
+                return .track(Track(id: id, title: title, artist: artist.isEmpty ? album : artist, album: album,
+                                    shuffles: (try? property("pShu"))??.booleanValue ?? false,
+                                    repeats: (try? property("pRep"))??.booleanValue ?? false,
+                                    volume: Double((try? property("pVol"))??.int32Value ?? 100) / 100,
+                                    duration: (try property("pDur", of: track)?.doubleValue ?? 0) / 1000,
+                                    position: try property("pPos")?.doubleValue ?? 0,
+                                    isPlaying: try property("pPlS")?.enumCodeValue == Self.code("kPSP"),
+                                    artworkURL: Artwork.allowed((try? text("aUrl")) ?? "")))
+            } catch let failure as Failure where ![-1743, -1712, -600].contains(failure.code) {
+                return .idle  // Nothing is loaded in the player.
             }
+        } catch let failure as Failure where failure.code == -1743 {
+            return .denied
+        } catch let failure as Failure where failure.code == -600 {
+            return .closed
+        } catch {
+            return .failed("Spotify isn't responding.")
         }
-        return Self.parse(reply)
     }
 
-    static func parse(_ reply: NSAppleEventDescriptor) -> PlayerState {
-        func text(_ i: Int) -> String { reply.atIndex(i)?.stringValue ?? "" }
-        switch text(1) {
-        case "closed": return .closed
-        case "track":
-            let artist = text(4).isEmpty ? text(5) : text(4)
-            // Numbers are read as numbers, so a comma-decimal locale can't break them.
-            return .track(Track(id: text(2), title: text(3), artist: artist,
-                                duration: (reply.atIndex(6)?.doubleValue ?? 0) / 1000,
-                                position: reply.atIndex(7)?.doubleValue ?? 0,
-                                isPlaying: reply.atIndex(8)?.booleanValue ?? false,
-                                artworkURL: Artwork.allowed(text(9))))
-        default: return .idle
+    func send(_ command: SpotifyScript.Command) throws { _ = try reply(to: event("spfy", command.rawValue)) }
+
+    func set(_ setting: SpotifyScript.Setting) throws {
+        let (name, value): (String, NSAppleEventDescriptor) = switch setting {
+        case .position(let seconds): ("pPos", NSAppleEventDescriptor(double: seconds))
+        case .volume(let level): ("pVol", NSAppleEventDescriptor(int32: Int32((min(max(level, 0), 1) * 100).rounded())))
+        case .shuffles(let on): ("pShu", NSAppleEventDescriptor(boolean: on))
+        case .repeats(let on): ("pRep", NSAppleEventDescriptor(boolean: on))
         }
+        let request = event("core", "setd")
+        request.setParam(Self.specifier(name), forKeyword: keyDirectObject)
+        request.setParam(value, forKeyword: AEKeyword(keyAEData))
+        _ = try reply(to: request)
     }
+
+    private func property(_ name: String, of container: NSAppleEventDescriptor = .null()) throws -> NSAppleEventDescriptor? {
+        let request = event("core", "getd")
+        request.setParam(Self.specifier(name, of: container), forKeyword: keyDirectObject)
+        return try reply(to: request).paramDescriptor(forKeyword: keyDirectObject)
+    }
+
+    private func event(_ suite: String, _ id: String) -> NSAppleEventDescriptor {
+        .appleEvent(withEventClass: Self.code(suite), eventID: Self.code(id), targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                    returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    }
+
+    private func reply(to event: NSAppleEventDescriptor) throws -> NSAppleEventDescriptor {
+        let reply: NSAppleEventDescriptor
+        do { reply = try event.sendEvent(options: [.waitForReply, .neverInteract], timeout: 4) } catch { throw Failure(code: (error as NSError).code) }
+        if let code = reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value, code != 0 { throw Failure(code: Int(code)) }
+        return reply
+    }
+
+    /// "The `name` of `container`", where null means the app itself.
+    private static func specifier(_ name: String, of container: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code("prop")), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(NSAppleEventDescriptor(enumCode: code("prop")), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code(name)), forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        return record.coerce(toDescriptorType: DescType(typeObjectSpecifier)) ?? record
+    }
+
+    static func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
 }
 
 /// The app's only network access: album covers from Spotify's image servers.

@@ -1,13 +1,30 @@
 import AppKit
 import Combine
+import ImageIO
 
 struct Clip: Identifiable, Equatable {
-    enum Preview: Equatable { case text(String), image(NSImage), files([URL]) }
+    enum Preview: Equatable { case text(String), image(NSImage?), files([URL]) }
     let id = UUID()
-    let preview: Preview
+    /// An image's picture arrives a moment later, once it has been shrunk.
+    var preview: Preview
     /// Exactly what was copied, so formatting survives being copied again.
     let contents: [[NSPasteboard.PasteboardType: Data]]
     var copiedAt = Date()
+    /// Pinned copies aren't cleared after an hour, but still go when the Mac locks or Lintel quits.
+    var isPinned = false
+
+    /// The whole text, without formatting.
+    var text: String? {
+        guard case .text = preview else { return nil }
+        return contents.compactMap { $0[.string] }.first.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Set when the copy is a web address and nothing else.
+    var link: URL? {
+        guard case .text(let text) = preview, text.count < 300, !text.contains(where: \.isWhitespace), let url = URL(string: text),
+              ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else { return nil }
+        return url
+    }
 
     var label: String {
         switch preview {
@@ -19,16 +36,17 @@ struct Clip: Identifiable, Equatable {
 }
 
 /// The last things copied. Kept in memory only: never saved to disk or sent anywhere, and gone
-/// after an hour, when the Mac locks, or when Lintel quits. Anything a password manager marks as private is skipped unread.
+/// after an hour unless pinned, and always when the Mac locks or Lintel quits. Anything a password manager marks as private is skipped unread.
 @MainActor
 final class ClipboardHistory: ObservableObject {
     enum State: Equatable { case off, on, needsPermission }
     @Published private(set) var state = State.off
     @Published private(set) var clips: [Clip] = []
+    @Published var query = ""
     /// Briefly set after a click, to confirm it.
     @Published private(set) var justCopied: UUID?
 
-    static let limit = 20
+    static let limit = 50
     static let lifetime: TimeInterval = 3600
     private static let maximumBytes = 12_000_000
     private static let kept: [NSPasteboard.PasteboardType] = [.string, .rtf, .html, .png, .tiff, .fileURL]
@@ -69,6 +87,16 @@ final class ClipboardHistory: ObservableObject {
         }
     }
 
+    /// Stops watching and forgets everything.
+    func turnOff() {
+        store.set(false, forKey: "clipboardHistory")
+        timer?.invalidate()
+        timer = nil
+        clear()
+        justCopied = nil
+        state = .off
+    }
+
     /// macOS either lets an app read copies freely or asks every single time. History is only
     /// bearable, and only runs, in the first case.
     func watch() {
@@ -89,8 +117,8 @@ final class ClipboardHistory: ObservableObject {
     private var isAllowed: Bool { board.accessBehavior == .alwaysAllow || board.accessBehavior == .default }
 
     func forgetOld(now: Date = Date()) {
-        guard clips.contains(where: { now.timeIntervalSince($0.copiedAt) >= Self.lifetime }) else { return }
-        clips.removeAll { now.timeIntervalSince($0.copiedAt) >= Self.lifetime }
+        func isOld(_ clip: Clip) -> Bool { !clip.isPinned && now.timeIntervalSince(clip.copiedAt) >= Self.lifetime }
+        if clips.contains(where: isOld) { clips.removeAll(where: isOld) }
     }
 
     func check() {
@@ -98,10 +126,12 @@ final class ClipboardHistory: ObservableObject {
         guard state == .on, board.changeCount != seen else { return }
         seen = board.changeCount
         guard isAllowed else { watch(); return }
-        guard !Self.isPrivate(board), let clip = read() else { return }
+        guard !Self.isPrivate(board), var clip = read() else { return }
+        clip.isPinned = clips.contains { $0.contents == clip.contents && $0.isPinned }
         clips.removeAll { $0.contents == clip.contents }
         clips.insert(clip, at: 0)
-        if clips.count > Self.limit { clips.removeLast(clips.count - Self.limit) }
+        while clips.count > Self.limit, let oldest = clips.lastIndex(where: { !$0.isPinned }), oldest > 0 { clips.remove(at: oldest) }
+        if case .image = clip.preview { shrink(clip) }
     }
 
     private nonisolated static func isPrivate(_ board: NSPasteboard) -> Bool {
@@ -109,6 +139,8 @@ final class ClipboardHistory: ObservableObject {
         return types.contains { privateMarkers.contains($0.rawValue) }
     }
 
+    /// Apple doesn't say the clipboard itself is safe to read in the background, so this part
+    /// isn't. Decoding pictures is the slow part, and that is: see `shrink`.
     private func read() -> Clip? {
         var contents: [[NSPasteboard.PasteboardType: Data]] = [], bytes = 0
         for item in (board.pasteboardItems ?? []).prefix(50) {
@@ -129,20 +161,24 @@ final class ClipboardHistory: ObservableObject {
            case let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
             return Clip(preview: .text(String(trimmed.prefix(300))), contents: contents)
         }
-        if let data = contents.compactMap({ $0[.png] ?? $0[.tiff] }).first, let image = NSImage(data: data) {
-            return Clip(preview: .image(Self.thumbnail(image)), contents: contents)
-        }
-        return nil
+        return contents.contains { $0[.png] != nil || $0[.tiff] != nil } ? Clip(preview: .image(nil), contents: contents) : nil
     }
 
-    private static func thumbnail(_ image: NSImage) -> NSImage {
-        let scale = min(1, 200 / max(image.size.width, image.size.height, 1))
-        let size = NSSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
-        let small = NSImage(size: size)
-        small.lockFocus()
-        image.draw(in: NSRect(origin: .zero, size: size))
-        small.unlockFocus()
-        return small
+    /// Makes the small picture in the background, so a big one can't freeze the island.
+    private func shrink(_ clip: Clip) {
+        guard let data = clip.contents.compactMap({ $0[.png] ?? $0[.tiff] }).first else { return }
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { Self.thumbnail(data) }.value
+            // It may have been cleared in the meantime.
+            guard let self, let index = self.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            if let image { self.clips[index].preview = .image(NSImage(cgImage: image, size: .zero)) } else { self.clips.remove(at: index) }
+        }
+    }
+
+    private nonisolated static func thumbnail(_ data: Data) -> CGImage? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 300]
+        return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
     }
 
     func copy(_ clip: Clip) {
@@ -152,6 +188,18 @@ final class ClipboardHistory: ObservableObject {
             entry.forEach { item.setData($1, forType: $0) }
             return item
         })
+        copied(clip)
+    }
+
+    /// Copies just the words, so they take on the style of wherever they're pasted.
+    func copyPlain(_ clip: Clip) {
+        guard let text = clip.text else { return }
+        board.clearContents()
+        board.setString(text, forType: .string)
+        copied(clip)
+    }
+
+    private func copied(_ clip: Clip) {
         seen = board.changeCount
         clips.removeAll { $0.id == clip.id }
         var clip = clip
@@ -164,5 +212,14 @@ final class ClipboardHistory: ObservableObject {
     }
 
     func remove(_ id: UUID) { clips.removeAll { $0.id == id } }
-    func clear() { clips = [] }
+    func pin(_ id: UUID) { if let index = clips.firstIndex(where: { $0.id == id }) { clips[index].isPinned.toggle() } }
+    func clearUnpinned() { clips.removeAll { !$0.isPinned }; query = "" }
+    func clear() { clips = []; query = "" }
+
+    /// Pinned first, then newest first, narrowed down by the search.
+    var shown: [Clip] {
+        let wanted = query.trimmingCharacters(in: .whitespaces)
+        let found = wanted.isEmpty ? clips : clips.filter { $0.label.localizedStandardContains(wanted) || $0.text?.localizedStandardContains(wanted) == true }
+        return found.filter(\.isPinned) + found.filter { !$0.isPinned }
+    }
 }

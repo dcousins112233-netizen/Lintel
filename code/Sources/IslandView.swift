@@ -39,13 +39,12 @@ struct IslandView: View {
         } else {
             ZStack {
                 Color.clear.glassEffect(.clear, in: shape)
-                shape.fill(tintColor.opacity(Legibility.tint(opacity: settings.opacity)))
+                shape.fill(tintColor.opacity(Legibility.coverage(opacity: settings.opacity, highContrast: contrast == .increased)))
             }
         }
     }
 
     private var tintColor: Color { colorScheme == .dark ? .black : .white }
-    private var plate: Color { tintColor.opacity(Legibility.plate(opacity: settings.opacity, highContrast: contrast == .increased)) }
     private var ink: Color { colorScheme == .dark ? .white : .black }
     private var halo: Color {
         solid ? .clear : tintColor.opacity(Legibility.halo(opacity: settings.opacity, highContrast: contrast == .increased))
@@ -55,12 +54,15 @@ struct IslandView: View {
         switch model.page {
         case .home: HomeView(model: model, player: player, converter: converter, stats: stats, shelf: shelf, extras: extras, ink: ink, still: still)
         case .calendar: CalendarView(feed: extras.calendar, composer: extras.composer, ink: ink, still: still)
-        case .timer: TimerView(countdown: extras.countdown, ink: ink, still: still)
+        case .timer: TimerView(countdown: extras.countdown, stopwatch: extras.stopwatch, ink: ink, still: still)
+        case .notes: NotesView(notes: extras.notes, ink: ink, still: still)
+        case .mirror: MirrorView(mirror: extras.mirror, ink: ink, still: still)
         case .clipboard: ClipboardView(history: extras.clipboard, ink: ink, still: still)
-        case .files: FilesView(shelf: shelf, ink: ink, still: still)
-        case .music: PlayerView(player: player, ink: ink, still: still)
+        case .files: FilesView(shelf: shelf, ink: ink, still: still) { urls in converter.add(urls); model.page = .convert }
+        case .music: PlayerView(player: player, lyrics: extras.lyrics, ink: ink, still: still)
+        case .sound: SoundView(sound: extras.sound, ink: ink, still: still)
         case .convert: ConverterView(converter: converter, ink: ink, still: still, chooseFiles: chooseFiles)
-        case .system: StatsView(stats: stats, apps: stats.apps, ink: ink, still: still)
+        case .system: StatsView(stats: stats, apps: stats.apps, mac: extras.mac, ink: ink, still: still)
         }
     }
 
@@ -73,23 +75,26 @@ struct IslandView: View {
             if model.dropZone != nil {
                 DropZones(zone: model.dropZone, canConvert: !converter.isConverting, ink: ink, still: still).transition(pageTransition)
             } else {
-                page.id(model.page).transition(pageTransition)
+                ZStack { page.id(model.page).transition(pageTransition) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, model.page.pair == nil ? 0 : 37)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .halo(halo)
         .animation(still ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: model.page)
         .animation(still ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: model.dropZone != nil)
-            .background {
-                if !solid {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(plate)
-                }
-            }
             .padding(10)
             .padding(.top, layout.contentInset)
             .frame(width: layout.expanded.width, height: layout.expanded.height)
+            // Outside the swapping pages: a click was lost if the old page finished fading during it.
+            .overlay(alignment: .leading) {
+                if model.dropZone == nil, let pair = model.page.pair {
+                    PairSwitch(model: model, pair: pair, ink: ink, still: still) { ColorPicker.pick { [extras] in extras.activity.show($0, for: 3) } }
+                        .halo(halo).padding(.leading, 19).padding(.top, layout.contentInset)
+                }
+            }
             .overlay(alignment: .top) {
-                MenuStrip(model: model, ink: ink, plate: solid ? .clear : plate, still: still, openSettings: openSettings)
+                MenuStrip(model: model, ink: ink, still: still, openSettings: openSettings)
                     .halo(halo)
                     .frame(height: layout.contentInset)
                     // The content's 10-point padding starts below this strip; share the gap when floating.
@@ -101,7 +106,7 @@ struct IslandView: View {
 /// Grows the island out of the notch. Size, corners, glass, content and the black cover all
 /// follow one animated number, so nothing can arrive early or drift apart, and reversing
 /// halfway simply runs the same motion backwards.
-private struct MorphingIsland<Surface: View, Content: View>: View, Animatable {
+private struct MorphingIsland<Surface: View, Content: View>: View, @preconcurrency Animatable {
     var progress: CGFloat
     var wing: CGFloat
     let isMounted: Bool
@@ -138,7 +143,7 @@ private struct MorphingIsland<Surface: View, Content: View>: View, Animatable {
                     .clipShape(shape)
             }
             if !still { cover(size, growth: growth).opacity(1 - ramp(0.12, 0.7)) }
-            if wing > 1 {
+            if wing > 1, progress < 0.31 || still {
                 WingView(activity: activity, wing: wing, still: still)
                     .frame(width: closed.width, height: closed.height)
                     .clipped()

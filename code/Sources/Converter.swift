@@ -154,7 +154,7 @@ final class Converter: ObservableObject {
     private static func unsupported(_ url: URL) -> String {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
         if values?.isDirectory == true { return "Drop files, not folders." }
-        if values?.contentType?.conforms(to: .movie) == true { return "Only MOV videos can be converted." }
+        if values?.contentType?.conforms(to: .movie) == true { return "Only MOV, MP4 and M4V videos can be converted." }
         return "This type isn't supported."
     }
 }

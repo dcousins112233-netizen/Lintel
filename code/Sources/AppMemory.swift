@@ -6,7 +6,10 @@ struct AppUsage: Identifiable, Equatable {
     /// The app's path, or a name for grouped background processes.
     let id: String
     let name: String
-    var bytes: UInt64
+    /// What it holds in RAM now.
+    var ram: UInt64
+    /// Everything it has asked for, including memory macOS has compressed or moved to disk.
+    var full: UInt64
     var processes: Int
 }
 
@@ -14,6 +17,8 @@ struct AppUsage: Identifiable, Equatable {
 @MainActor
 class AppMemory: ObservableObject {
     @Published var apps: [AppUsage] = []
+    /// Lists each app's full amount instead of only what's in RAM.
+    @Published var showsFull = false
     private(set) var icons: [String: NSImage] = [:]
 
     private let queue = DispatchQueue(label: "local.lintel.memory", qos: .utility)
@@ -59,27 +64,34 @@ class AppMemory: ObservableObject {
 
     // MARK: Reading
 
+    /// Biggest first, by whichever figure is showing.
+    var ranked: [AppUsage] { showsFull ? apps.sorted { $0.full > $1.full } : apps }
+    func bytes(_ app: AppUsage) -> UInt64 { showsFull ? app.full : app.ram }
+
     nonisolated static func read() -> [AppUsage] {
         var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
         var groups: [String: AppUsage] = [:]
         for pid in pids.prefix(Int(max(count, 0))) where pid > 0 {
             // macOS only lets an app measure processes run by the same user.
-            guard let bytes = footprint(pid) else { continue }
+            guard let (ram, full) = usage(pid) else { continue }
             let (id, name) = owner(of: pid)
-            groups[id, default: AppUsage(id: id, name: name, bytes: 0, processes: 0)].bytes += bytes
+            groups[id, default: AppUsage(id: id, name: name, ram: 0, full: 0, processes: 0)].ram += ram
+            groups[id]?.full += full
             groups[id]?.processes += 1
         }
-        return groups.values.sorted { $0.bytes > $1.bytes }
+        return groups.values.sorted { $0.ram > $1.ram }
     }
 
-    /// The figure Activity Monitor shows in its Memory column.
-    private nonisolated static func footprint(_ pid: pid_t) -> UInt64? {
+    /// `full` is Activity Monitor's Memory column, which includes compressed memory and memory on disk.
+    /// The resident size leaves those out but adds files and code shared with other apps.
+    /// What an app really holds in RAM can't be more than either, so `ram` is the smaller.
+    private nonisolated static func usage(_ pid: pid_t) -> (ram: UInt64, full: UInt64)? {
         var info = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
-        return result == 0 ? info.ri_phys_footprint : nil
+        return result == 0 ? (min(info.ri_resident_size, info.ri_phys_footprint), info.ri_phys_footprint) : nil
     }
 
     /// Helpers count towards their app: Safari's web pages belong to Safari.

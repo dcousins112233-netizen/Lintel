@@ -6,6 +6,14 @@ struct FilesView: View {
     let ink: Color
     let still: Bool
     var airDrop: ([URL]) -> Void = { AirDrop.shared.send($0) }
+    var convert: ([URL]) -> Void = { _ in }
+
+    init(shelf: FileShelf, ink: Color, still: Bool, convert: @escaping ([URL]) -> Void = { _ in }) {
+        self.shelf = shelf
+        self.ink = ink
+        self.still = still
+        self.convert = convert
+    }
 
     var body: some View {
         ZStack {
@@ -37,14 +45,16 @@ struct FilesView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(shelf.files.count == 1 ? "1 file held" : "\(shelf.files.count) files held").font(.system(size: 13, weight: .semibold))
-                Text("Drag out to use").font(.system(size: 11.5, weight: .medium)).opacity(0.85)
+                Text(shelf.note ?? "Drag out to use").font(.system(size: 11.5, weight: .medium)).opacity(0.85).lineLimit(1)
                 Spacer(minLength: 0)
                 if shelf.files.contains(where: { !$0.isMissing }) {
                     PillButton(title: "AirDrop", ink: ink, still: still, wide: false, height: 24) {
-                        shelf.refresh()
-                        airDrop(shelf.files.filter { !$0.isMissing }.map(\.url))
+                        shelf.refresh { airDrop(shelf.files.filter { !$0.isMissing }.map(\.url)) }
                     }
                     .accessibilityHint("Choose who to send the held files to")
+                    PillButton(title: shelf.isZipping ? "Zipping…" : "Zip", ink: ink, still: still, wide: false, height: 24, action: shelf.zip)
+                        .disabled(shelf.isZipping)
+                        .accessibilityHint("Makes one new zip file from the held files")
                 }
                 PillButton(title: "Clear All", ink: ink, still: still, wide: false, height: 24, action: shelf.clear)
                     .accessibilityHint("Stops holding every file. The files themselves aren't deleted.")
@@ -79,15 +89,36 @@ struct FilesView: View {
             .overlay { if !file.isMissing { DragHandle(url: file.url, image: shelf.thumbnails[file.id]) } }
             .help(file.url.path)
             .accessibilityLabel(file.isMissing ? "\(file.name), not found" : file.name)
-            Button { shelf.remove(file.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 8.5, weight: .heavy))
-                    .frame(width: 18, height: 18).background(ink.opacity(0.14), in: .circle).contentShape(.circle)
+            VStack(spacing: 5) {
+                Button { shelf.remove(file.id) } label: { dot("xmark") }
+                    .buttonStyle(PressStyle(still: still))
+                    .accessibilityLabel("Stop holding \(file.name)")
+                if !file.isMissing {
+                    Menu {
+                        Button("Open") { NSWorkspace.shared.open(file.url) }
+                        Button("Quick Look") { QuickLook.shared.show([file.url]) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+                        Divider()
+                        Button("Copy File") { shelf.copy(file.url as NSURL) }
+                        Button("Copy Path") { shelf.copy(file.url.path as NSString) }
+                        Divider()
+                        Button("AirDrop…") { airDrop([file.url]) }
+                        Button("Convert…") { convert([file.url]) }
+                    } label: { dot("ellipsis") }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("More for \(file.name)")
+                }
             }
-            .buttonStyle(PressStyle(still: still))
-            .accessibilityLabel("Stop holding \(file.name)")
         }
         .padding(.leading, 5).padding([.trailing, .vertical], 4)
         .background(ink.opacity(0.06), in: .rect(cornerRadius: 11, style: .continuous))
+    }
+}
+
+private extension FilesView {
+    func dot(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 8.5, weight: .heavy))
+            .frame(width: 18, height: 18).background(ink.opacity(0.14), in: .circle).contentShape(.circle)
     }
 }
 
@@ -106,7 +137,10 @@ struct DragHandle: NSViewRepresentable {
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) { pressed = event.locationInWindow }
-        override func mouseUp(with event: NSEvent) { pressed = nil }
+        override func mouseUp(with event: NSEvent) {
+            pressed = nil
+            if event.clickCount == 2, let url { NSWorkspace.shared.open(url) }
+        }
 
         override func mouseDragged(with event: NSEvent) {
             guard let url, let start = pressed,

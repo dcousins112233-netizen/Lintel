@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2</string>
+	<string>1.3</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
@@ -26,6 +26,8 @@
 	<string>Lintel shows what's playing in Spotify and controls playback.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Lintel shows your next events and adds the ones you type and confirm. It never changes existing events.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Lintel shows you the camera like a mirror, only while the Mirror page is open. Nothing is recorded or sent.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Lintel reads the files you drop on it so it can hold or convert them.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

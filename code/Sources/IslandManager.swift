@@ -1,6 +1,6 @@
 import AppKit
 
-/// Keeps one island per display and rebuilds them when displays change.
+/// Keeps one island per display, and replaces those whose display changes.
 @MainActor
 final class IslandManager {
     private let settings: AppSettings
@@ -36,9 +36,14 @@ final class IslandManager {
     }
 
     private func rebuild() {
-        islands.forEach { $0.close() }
-        islands = NSScreen.screens.map {
-            IslandController(layout: IslandLayout(screen: $0), settings: settings, player: player, converter: converter, stats: stats, shelf: shelf, extras: extras, openSettings: openSettings)
+        // An island whose display hasn't changed is kept, so an open one stays open.
+        var old = islands
+        let layouts = NSScreen.screens.map { IslandLayout(screen: $0) }
+        let kept = layouts.map { layout in old.firstIndex { $0.layout == layout }.map { old.remove(at: $0) } }
+        old.forEach { $0.close() }
+        kept.forEach { $0?.refit() }
+        islands = zip(layouts, kept).map { layout, island in
+            island ?? IslandController(layout: layout, settings: settings, player: player, converter: converter, stats: stats, shelf: shelf, extras: extras, openSettings: openSettings)
         }
         if pinned { setPinned(true) }
     }

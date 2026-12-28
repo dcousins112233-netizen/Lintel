@@ -97,10 +97,22 @@ private final class DropView: NSView {
     }
 }
 
+/// Knows when a menu is open, because the pointer leaves the island to use it.
+@MainActor
+final class MenuWatch {
+    static let shared = MenuWatch()
+    private(set) var isOpen = false
+    private init() {
+        for (name, open) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.isOpen = open } }
+        }
+    }
+}
+
 /// One display's island: its window, hover behaviour and open/close state.
 @MainActor
 final class IslandController {
-    private let layout: IslandLayout
+    let layout: IslandLayout
     private let settings: AppSettings
     private let model = IslandModel()
     private let player: SpotifyPlayer
@@ -142,7 +154,13 @@ final class IslandController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.acceptsTyping = { [weak self] in
             guard let self else { return false }
-            return self.isOpen && self.model.page == .calendar && self.extras.calendar.state == .ready
+            guard self.isOpen else { return false }
+            return switch self.model.page {
+            case .calendar: self.extras.calendar.state == .ready
+            case .clipboard: self.extras.clipboard.state == .on
+            case .notes: true
+            default: false
+            }
         }
 
         let host = IslandHostingView(rootView: IslandView(model: model, settings: settings, player: player, converter: converter, stats: stats, shelf: shelf, extras: extras, layout: layout, openSettings: openSettings,
@@ -180,6 +198,7 @@ final class IslandController {
         panel.orderFrontRegardless()
         activityObserver = extras.activity.$current.map { $0?.wing ?? 0 }.removeDuplicates()
             .sink { [weak self] in self?.setWing($0) }
+        _ = MenuWatch.shared
         if pinned { open() }
     }
 
@@ -210,6 +229,12 @@ final class IslandController {
         panel.close()
     }
 
+    /// Puts the window back in place, in case macOS moved it while displays were changing.
+    func refit() {
+        panel.setFrame(layout.windowFrame(open: model.isMounted, wing: wing), display: true)
+        panel.orderFrontRegardless()
+    }
+
     func setPinned(_ value: Bool) {
         pinned = value || LaunchOptions.holdOpen
         if pinned { open() }
@@ -219,7 +244,7 @@ final class IslandController {
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
         picker.canChooseDirectories = false
-        picker.allowedContentTypes = [.image, .audio, .quickTimeMovie, .plainText, .rtf, .html, Format.docx.type]
+        picker.allowedContentTypes = [.image, .audio, .quickTimeMovie, .mpeg4Movie, .appleProtectedMPEG4Video, .pdf, .plainText, .rtf, .html, Format.docx.type, Format.odt.type]
         picker.prompt = "Choose"
         picker.message = "Choose files to convert. The originals won't be changed."
         NSApp.activate()
@@ -281,7 +306,7 @@ final class IslandController {
             return
         }
         // Someone typing an event has usually moved the pointer aside.
-        let inside = pointerIsInside(open: true) || (panel.isKeyWindow && extras.composer.isWriting)
+        let inside = pointerIsInside(open: true) || (panel.isKeyWindow && (extras.composer.isWriting || !extras.clipboard.query.isEmpty || isTakingNotes)) || MenuWatch.shared.isOpen
         if inside { holdUntil = nil }
         if pinned || inside || holdUntil.map({ Date() < $0 }) == true {
             outsideSince = nil
@@ -292,10 +317,14 @@ final class IslandController {
         }
     }
 
+    /// Stays open through short pauses while typing a note, even if the pointer has moved off.
+    private var isTakingNotes: Bool { model.page == .notes && Date().timeIntervalSince(extras.notes.editedAt) < 5 }
+
     private func collapse() {
         outsideSince = nil
         isOpen = false
         model.isOpen = false
+        extras.clipboard.query = ""
         panel.makeFirstResponder(nil)
         player.end()
         stats.end()

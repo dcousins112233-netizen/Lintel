@@ -8,13 +8,25 @@ final class EdgeSliders {
     let brightness: EdgeSlider
     let volume: EdgeSlider
     private var monitor: Any?
+    private var observer: AnyCancellable?
 
     init(settings: AppSettings, brightness: Level? = nil, volume: Level? = nil) {
         self.brightness = EdgeSlider(level: brightness ?? BrightnessLevel(), kind: .brightness, settings: settings)
         self.volume = EdgeSlider(level: volume ?? VolumeLevel(), kind: .volume, settings: settings)
-        // Mouse movement needs no permission, and costs nothing while the mouse is still.
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pointerMoved() }
+        observer = settings.$edgeSliders.sink { [weak self] in self?.listen($0) }
+    }
+
+    private func listen(_ on: Bool) {
+        brightness.isOn = on
+        volume.isOn = on
+        if on, monitor == nil {
+            // Mouse movement needs no permission, and costs nothing while the mouse is still.
+            monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerMoved() }
+            }
+        } else if !on, let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
         }
     }
 
@@ -46,6 +58,7 @@ final class EdgeSlider {
     private var watcher: Timer?
     private var visibleUntil = Date.distantPast
     private var isWaiting = false
+    var isOn = true
     private var themeObserver: AnyCancellable?
 
     init(level: Level, kind: Kind, settings: AppSettings) {
@@ -77,7 +90,7 @@ final class EdgeSlider {
     }
 
     func show(for seconds: TimeInterval) {
-        guard level.isAvailable, let screen else { return }
+        guard isOn, level.isAvailable, let screen else { return }
         visibleUntil = max(visibleUntil, Date().addingTimeInterval(seconds))
         guard watcher == nil || !model.isShown else { return }
         if watcher == nil {
@@ -124,7 +137,7 @@ final class EdgeSlider {
 
     /// Opens after a short rest, so simply brushing past the edge does nothing.
     func pointerMoved() {
-        guard !isWaiting, !model.isShown, isPointerAtEdge else { return }
+        guard isOn, !isWaiting, !model.isShown, isPointerAtEdge else { return }
         isWaiting = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self else { return }

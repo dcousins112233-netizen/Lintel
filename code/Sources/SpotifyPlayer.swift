@@ -6,6 +6,8 @@ import Combine
 class SpotifyPlayer: ObservableObject {
     @Published var state: PlayerState = .checking
     @Published var artwork: NSImage?
+    /// Where the progress bar is being dragged to, from 0 to 1.
+    @Published var dragging: Double?
 
     private let script = SpotifyScript()
     private let loader = Artwork()
@@ -13,6 +15,10 @@ class SpotifyPlayer: ObservableObject {
     private var timer: Timer?
     private var reading = false
     private var artworkURL: URL?
+    /// Readings started before this are out of date, because something was just changed here.
+    private var changedAt = Date.distantPast
+    private var nextVolume: Double?
+    private var isSettingVolume = false
 
     func begin() {
         viewers += 1
@@ -40,6 +46,49 @@ class SpotifyPlayer: ObservableObject {
         }
     }
 
+    /// Shows a change at once instead of waiting for the next reading.
+    private func update(_ change: (inout Track) -> Void) {
+        guard case .track(var track) = state else { return }
+        track.position = track.position(at: Date())
+        track.sampledAt = Date()
+        change(&track)
+        state = .track(track)
+        changedAt = Date()
+    }
+
+    func seek(to seconds: Double) {
+        dragging = nil
+        update { $0.position = seconds }
+        Task { await script.set(.position(seconds)) }
+    }
+
+    func toggleShuffle() {
+        guard case .track(let track) = state else { return }
+        update { $0.shuffles.toggle() }
+        Task { await script.set(.shuffles(!track.shuffles)) }
+    }
+
+    func toggleRepeat() {
+        guard case .track(let track) = state else { return }
+        update { $0.repeats.toggle() }
+        Task { await script.set(.repeats(!track.repeats)) }
+    }
+
+    /// Dragging makes many changes a second, so only the newest one is sent.
+    func setVolume(_ level: Double) {
+        update { $0.volume = level }
+        nextVolume = level
+        guard !isSettingVolume else { return }
+        isSettingVolume = true
+        Task {
+            while let level = nextVolume {
+                nextVolume = nil
+                await script.set(.volume(level))
+            }
+            isSettingVolume = false
+        }
+    }
+
     func connect() {
         Task { await script.requestPermission(); refresh() }
     }
@@ -56,13 +105,18 @@ class SpotifyPlayer: ObservableObject {
     private func refresh() {
         guard !reading else { return }
         reading = true
+        let asked = Date()
         Task {
             let new = await script.read()
             reading = false
+            // Spotify takes a moment to report a change that was just made here.
+            guard asked > changedAt.addingTimeInterval(0.6) || !isTrack(new) else { return }
             if new != state { state = new }
             if case .track(let track) = new { loadArtwork(track.artworkURL) }
         }
     }
+
+    private func isTrack(_ state: PlayerState) -> Bool { if case .track = state { true } else { false } }
 
     private func loadArtwork(_ url: URL?) {
         guard url != artworkURL else { return }

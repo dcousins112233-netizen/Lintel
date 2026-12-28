@@ -16,13 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var edgeSliders: EdgeSliders?
     private var redButton: RedButton?
     private var statusItem: NSStatusItem?
+    private lazy var soundMenu = SoundMenu(sound: extras.sound)
     private var islands: IslandManager?
     private var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let islands = IslandManager(settings: settings, player: player, converter: converter, stats: stats, shelf: shelf, extras: extras) { [weak self] in self?.showSettings() }
         self.islands = islands
-        settingsWindow = SettingsWindowController(settings: settings, loginItem: loginItem) { [weak islands] visible in
+        settingsWindow = SettingsWindowController(settings: settings, loginItem: loginItem, clipboard: extras.clipboard, lyrics: extras.lyrics) { [weak islands] visible in
             // Keep the island open while Settings is showing, so changes are visible live.
             islands?.setPinned(visible)
         }
@@ -39,7 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { converter.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        converter.stop()
+        extras.notes.save()
+    }
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -47,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = "Lintel"
 
         let menu = NSMenu()
+        let sound = NSMenuItem(title: "Sound", action: nil, keyEquivalent: "")
+        sound.submenu = soundMenu.menu
+        menu.addItem(sound)
+        menu.addItem(.separator())
         let open = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         open.target = self
         menu.addItem(open)

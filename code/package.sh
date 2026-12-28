@@ -15,5 +15,5 @@ cp build/work/Lintel.icns "$APP/Contents/Resources/Lintel.icns"
 # The hardened runtime stops other programs from loading code into Lintel.
 codesign --force --sign - --options runtime --entitlements Lintel.entitlements "$APP"
 ditto -c -k --keepParent "$APP" "$OUT/Lintel.zip"
-cp -R Sources Tools Info.plist Lintel.entitlements build.sh package.sh README.md LICENSE .gitignore "$OUT/code/"
+cp -R Sources Tests Tools Info.plist Lintel.entitlements build.sh package.sh test.sh README.md LICENSE .gitignore "$OUT/code/"
 echo "Made $OUT/Lintel.zip"

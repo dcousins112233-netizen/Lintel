@@ -2,18 +2,20 @@ import SwiftUI
 
 struct PlayerView: View {
     @ObservedObject var player: SpotifyPlayer
+    @ObservedObject var lyrics: Lyrics
     let ink: Color
     let still: Bool
 
     var body: some View {
         ZStack {
             if case .track(let track) = player.state {
-                playing(track).transition(.opacity)
+                Group { if lyrics.isShown { singing(track) } else { playing(track) } }.transition(.opacity)
             } else {
                 message.transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: still ? 0.15 : 0.25), value: hasTrack)
+        .animation(.easeInOut(duration: still ? 0.15 : 0.25), value: lyrics.isShown)
         .foregroundStyle(ink)
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -37,17 +39,41 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 Spacer(minLength: 4)
-                ProgressRow(track: track, ink: ink)
+                ProgressRow(track: track, ink: ink, player: player)
                 Spacer(minLength: 2)
-                HStack(spacing: 22) {
+                HStack(spacing: 4) {
+                    control("shuffle", track.shuffles ? "Turn shuffle off" : "Turn shuffle on", 11.5, lit: track.shuffles, action: player.toggleShuffle)
                     control("backward.fill", "Previous track", 14) { player.send(.previous) }
                     control(track.isPlaying ? "pause.fill" : "play.fill", track.isPlaying ? "Pause" : "Play", 19) { player.send(.playPause) }
                     control("forward.fill", "Next track", 14) { player.send(.next) }
+                    control("repeat", track.repeats ? "Turn repeat off" : "Turn repeat on", 11.5, lit: track.repeats, action: player.toggleRepeat)
+                    Spacer(minLength: 6)
+                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+                    SliderBar(value: track.volume, ink: ink, label: "Spotify volume", thickness: 4, changed: player.setVolume).frame(width: 42, height: 20)
+                    control("quote.bubble", "Show lyrics", 13) { lyrics.isShown = true }
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .animation(still ? .easeOut(duration: 0.15) : .smooth(duration: 0.4), value: track.id)
+    }
+
+    /// Lyrics take the place of the big controls. The cover stays.
+    private func singing(_ track: Track) -> some View {
+        HStack(spacing: 14) {
+            cover
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 2) {
+                    Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    control(track.isPlaying ? "pause.fill" : "play.fill", track.isPlaying ? "Pause" : "Play", 12) { player.send(.playPause) }
+                    control("forward.fill", "Next track", 11) { player.send(.next) }
+                    control("quote.bubble.fill", "Hide lyrics", 13) { lyrics.isShown = false }
+                }
+                .frame(height: 22)
+                LyricsPane(lyrics: lyrics, track: track, ink: ink, still: still, seek: player.seek)
+            }
+        }
     }
 
     private var cover: some View {
@@ -67,13 +93,15 @@ struct PlayerView: View {
         .accessibilityLabel("Album art")
     }
 
-    private func control(_ symbol: String, _ label: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
+    private func control(_ symbol: String, _ label: String, _ size: CGFloat, lit: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: size, weight: .semibold))
                 .contentTransition(still ? .identity : .symbolEffect(.replace))
-                .frame(width: 34, height: 28).contentShape(.rect)
+                .frame(width: 32, height: 26)
+                .background(ink.opacity(lit ? 0.18 : 0), in: .capsule).contentShape(.rect)
         }
         .buttonStyle(PressStyle(still: still))
+        .help(label)
         .accessibilityLabel(label)
     }
 
@@ -117,26 +145,20 @@ struct PlayerView: View {
 private struct ProgressRow: View {
     let track: Track
     let ink: Color
+    @ObservedObject var player: SpotifyPlayer
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !track.isPlaying)) { context in
-            // A paused timeline can hand back an old date, so use the reading itself.
-            let now = track.position(at: track.isPlaying ? max(context.date, track.sampledAt) : track.sampledAt)
+        Ticking(isOn: track.isPlaying) {
+            let live = track.position(at: track.isPlaying ? max(Date(), track.sampledAt) : track.sampledAt)
+            let now = player.dragging.map { $0 * track.duration } ?? live
             HStack(spacing: 8) {
                 Text(clock(now)).frame(minWidth: 30, alignment: .leading)
-                GeometryReader { space in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(ink.opacity(0.25))
-                        Capsule().fill(ink).frame(width: space.size.width * (track.duration > 0 ? now / track.duration : 0))
-                    }
-                }
-                .frame(height: 4)
+                SliderBar(value: track.duration > 0 ? now / track.duration : 0, ink: ink, label: "Position in song", thickness: 4,
+                          ended: { player.seek(to: $0 * track.duration) }) { player.dragging = $0 }
+                    .frame(height: 14)
                 Text(clock(track.duration)).frame(minWidth: 30, alignment: .trailing)
             }
             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Progress")
-            .accessibilityValue("\(clock(now)) of \(clock(track.duration))")
         }
     }
 
